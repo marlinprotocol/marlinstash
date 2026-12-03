@@ -17,15 +17,14 @@ host: "defaulttailer"
 # the default. Has to be at least 3. See Retention in README.md before enabling.
 # retention_days: 14
 
-# Store every log line as it is in entry_lines. Not set or false is the default,
-# only the parsed lines are stored. Nothing reads entry_lines, turn it on to keep
-# the raw lines for debugging.
-# store_entry_lines: true
+# Store every log line as it is in entry_lines. On by default. Nothing reads
+# entry_lines, set it to false to store only the parsed lines and save disk.
+# store_entry_lines: false
 
 # When a log file is read again from the start, copy its rows to the archived_*
-# tables before they are deleted. Not set or false is the default, the rows are
-# only deleted. Nothing reads the archived_* tables.
-# archive_on_reset: true
+# tables before they are deleted. On by default. Nothing reads the archived_*
+# tables, set it to false to only delete the rows.
+# archive_on_reset: false
 
 services:
   - service: "probe"

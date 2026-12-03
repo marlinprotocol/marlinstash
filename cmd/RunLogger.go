@@ -36,9 +36,7 @@ func RunLogger(cmd *cobra.Command, args []string) error {
 	_, offset := time.Now().In(logLocation).Zone()
 	log.Info("Time in log lines is read in timezone ", logLocation, " (", offset/60, " minutes from UTC)")
 
-	// raw lines and archive copies are not read by anything, both are off unless set
-	storeEntryLines := viper.GetBool("store_entry_lines")
-	archiveOnReset := viper.GetBool("archive_on_reset")
+	storeEntryLines, archiveOnReset := storageSettings(viper.GetViper())
 	log.Info("store_entry_lines: ", storeEntryLines, ", archive_on_reset: ", archiveOnReset)
 
 	done := make(chan bool)
@@ -72,4 +70,13 @@ func RunLogger(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// storageSettings reads store_entry_lines and archive_on_reset. Both default to
+// true, so raw lines and archive copies are stored as in earlier versions unless
+// the config sets them to false.
+func storageSettings(v *viper.Viper) (storeEntryLines bool, archiveOnReset bool) {
+	v.SetDefault("store_entry_lines", true)
+	v.SetDefault("archive_on_reset", true)
+	return v.GetBool("store_entry_lines"), v.GetBool("archive_on_reset")
 }
