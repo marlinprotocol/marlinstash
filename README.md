@@ -16,6 +16,8 @@ marlinstash reads `/etc/marlinstash/config.yml` by default, or the file given wi
 - `host`: name of this machine, stored with every record.
 - `log_timezone`: optional, timezone of the time in the log files. See [Time in log lines](#time-in-log-lines).
 - `retention_days`: optional, delete rows older than this many days. Off by default, see [Retention](#retention).
+- `store_entry_lines`: optional, store every log line as it is in `entry_lines`. On by default, see [Raw lines and archive copies](#raw-lines-and-archive-copies).
+- `archive_on_reset`: optional, copy the rows of a log file to the `archived_*` tables before they are deleted when the file is read again from the start. On by default, see [Raw lines and archive copies](#raw-lines-and-archive-copies).
 - `services`: log files to read. Each entry sets the directory (`logrootdir`) and a regex for the file names (`fileregex`). Files are checked for every 30 seconds.
 
 `logrootdir` in the example is a placeholder. Set it to the directory in which the probe writes its log (the directory `eth_probe` is started from when run with `nohup`). If the directory does not exist, marlinstash keeps running and logs `No files are read for this service` every 30 seconds till it does.
@@ -31,8 +33,21 @@ Earlier versions always read the time as UTC. On a machine that is not on UTC th
 
 Running the probe machine on UTC is still the simplest setup: with local time, the hour that repeats when daylight saving time ends can't be told apart.
 
+## Raw lines and archive copies
+marlinstash parses the log lines it reads and stores the ones it knows in `msg_recvs` (probe) and `msg_sends` (feeder). Two more kinds of rows are stored, both on by default as in earlier versions:
+
+- `store_entry_lines` stores every log line as it is in `entry_lines`, including the lines that are not parsed.
+- `archive_on_reset` copies the rows of a log file to `archived_entry_lines`, `archived_msg_recvs` and `archived_msg_sends` when the file is read again from the start (marlinstash does this when a file is much smaller than the offset it has read up to, for example after it is truncated). With it set to `false` the rows are only deleted.
+
+Nothing reads these tables, receiverTicketingClient reads only `msg_recvs`. `entry_lines` gets a row for every line read and grows faster than any other table, so to save disk set both to `false`:
+```
+store_entry_lines: false
+archive_on_reset: false
+```
+The tables are created either way, and [retention](#retention) deletes from them the same way. Rows that are already there stay till retention deletes them or they are dropped by hand.
+
 ## Retention
-By default marlinstash never deletes anything. Every log line is stored in `entry_lines`, and every `Msg log` line again in `msg_recvs`, so the database keeps growing till the disk is full.
+By default marlinstash never deletes anything. Every `Msg log` line is stored in `msg_recvs` (and every log line in `entry_lines`, unless `store_entry_lines` is `false`), so the database keeps growing till the disk is full.
 
 To delete old rows, set `retention_days` in the config and restart marlinstash:
 ```

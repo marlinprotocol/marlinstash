@@ -17,6 +17,15 @@ host: "defaulttailer"
 # the default. Has to be at least 3. See Retention in README.md before enabling.
 # retention_days: 14
 
+# Store every log line as it is in entry_lines. On by default. Nothing reads
+# entry_lines, set it to false to store only the parsed lines and save disk.
+# store_entry_lines: false
+
+# When a log file is read again from the start, copy its rows to the archived_*
+# tables before they are deleted. On by default. Nothing reads the archived_*
+# tables, set it to false to only delete the rows.
+# archive_on_reset: false
+
 services:
   - service: "probe"
     # Directory in which the probe writes its log file. Set this before starting,

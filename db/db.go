@@ -36,6 +36,10 @@ type Worker struct {
 	retentionDays int
 	// timezone in which the time in log lines is read
 	logLocation *time.Location
+	// store every raw log line in entry_lines
+	storeEntryLines bool
+	// copy rows to the archived_* tables before they are deleted on a reset
+	archiveOnReset bool
 
 	Entries         chan *types.EntryLine
 	InodeOffsetReqs chan *types.InodeOffsetReq
@@ -43,13 +47,15 @@ type Worker struct {
 	Done            chan bool
 }
 
-func CreateWorker(config *pg.Options, retentionDays int, logLocation *time.Location, done chan bool) *Worker {
+func CreateWorker(config *pg.Options, retentionDays int, logLocation *time.Location, storeEntryLines bool, archiveOnReset bool, done chan bool) *Worker {
 	return &Worker{
 		config,
 		nil,
 		make(map[string]pipelines.Pipeline),
 		retentionDays,
 		logLocation,
+		storeEntryLines,
+		archiveOnReset,
 		make(chan *types.EntryLine, 100),
 		make(chan *types.InodeOffsetReq, 100),
 		make(chan *types.InodeOffsetReq, 100),
@@ -161,63 +167,7 @@ func (w *Worker) Run() {
 					goto end
 				}
 				log.Info("Resetting: ", req.Service, req.Host, req.Inode)
-				inodeOffset := &types.InodeOffset{
-					Service: req.Service,
-					Host:    req.Host,
-					Inode:   req.Inode,
-					Offset:  0,
-				}
-
-				tx, err := db.Begin()
-				if err != nil {
-					close(req.Resp)
-					log.Error("Reset query error: ", err)
-					goto eb
-				}
-				defer tx.Close()
-
-				archivedEntryLine := &types.ArchivedEntryLine{
-					Service: req.Service,
-					Host:    req.Host,
-					Inode:   req.Inode,
-					Offset:  0,
-					Message: "",
-				}
-				_, err = tx.Query(archivedEntryLine, "INSERT INTO archived_entry_lines SELECT * FROM entry_lines WHERE service = ? AND host = ? AND inode = ?;", req.Service, req.Host, req.Inode)
-				if err != nil {
-					tx.Rollback()
-					close(req.Resp)
-					log.Error("Reset query error: ", err)
-					goto eb
-				}
-
-				_, err = tx.Query(archivedEntryLine, "DELETE FROM entry_lines WHERE service = ? AND host = ? AND inode = ?;", req.Service, req.Host, req.Inode)
-				if err != nil {
-					tx.Rollback()
-					close(req.Resp)
-					log.Error("Reset query error: ", err)
-					goto eb
-				}
-
-				for _, pipeline := range w.pipelines {
-					err := pipeline.Archive(tx, req.Service, req.Host, req.Inode)
-					if err != nil {
-						tx.Rollback()
-						close(req.Resp)
-						log.Error("Reset query error: ", err)
-						goto eb
-					}
-				}
-
-				_, err = db.Model(inodeOffset).OnConflict("(service, host, inode) DO UPDATE SET \"offset\" = 0").Insert()
-				if err != nil {
-					tx.Rollback()
-					close(req.Resp)
-					log.Error("Offset query error: ", err)
-					goto eb
-				}
-
-				err = tx.Commit()
+				inodeOffset, err := w.resetInode(db, req.Service, req.Host, req.Inode)
 				if err != nil {
 					close(req.Resp)
 					log.Error("Reset query error: ", err)
@@ -288,8 +238,67 @@ func (w *Worker) setup(db *pg.DB) error {
 	return nil
 }
 
+// resetInode deletes everything stored for a file and sets its offset back to 0,
+// the file is then read again from the start. With archiveOnReset the rows are
+// copied to the archived_* tables first.
+func (w *Worker) resetInode(db *pg.DB, service string, host string, inode uint64) (*types.InodeOffset, error) {
+	inodeOffset := &types.InodeOffset{
+		Service: service,
+		Host:    host,
+		Inode:   inode,
+		Offset:  0,
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Close()
+
+	if w.archiveOnReset {
+		_, err = tx.Exec("INSERT INTO archived_entry_lines SELECT * FROM entry_lines WHERE service = ? AND host = ? AND inode = ?;", service, host, inode)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
+
+	_, err = tx.Exec("DELETE FROM entry_lines WHERE service = ? AND host = ? AND inode = ?;", service, host, inode)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+
+	for _, pipeline := range w.pipelines {
+		err := pipeline.Archive(tx, service, host, inode, w.archiveOnReset)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
+
+	_, err = db.Model(inodeOffset).OnConflict("(service, host, inode) DO UPDATE SET \"offset\" = 0").Insert()
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		return nil, err
+	}
+
+	return inodeOffset, nil
+}
+
 func (w *Worker) processEntry(db *pg.DB, entry *types.EntryLine) error {
-	_, err := db.Model(entry).OnConflict("DO NOTHING").Insert()
+	if w.storeEntryLines {
+		_, err := db.Model(entry).OnConflict("DO NOTHING").Insert()
+		if err != nil {
+			// not stopping on it, the line is still processed and the offset moves on
+			log.Error("Raw line insert error: ", err)
+		}
+	}
 
 	if pipeline, ok := w.pipelines[entry.Service]; ok {
 		err := pipeline.ProcessEntry(db, entry)
@@ -304,7 +313,7 @@ func (w *Worker) processEntry(db *pg.DB, entry *types.EntryLine) error {
 		Inode:   entry.Inode,
 		Offset:  entry.Offset,
 	}
-	_, err = db.Model(inodeOffset).OnConflict("(service, host, inode) DO UPDATE SET \"offset\" = greatest(inode_offset.offset, EXCLUDED.offset)").Insert()
+	_, err := db.Model(inodeOffset).OnConflict("(service, host, inode) DO UPDATE SET \"offset\" = greatest(inode_offset.offset, EXCLUDED.offset)").Insert()
 
 	return err
 }

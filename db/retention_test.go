@@ -81,7 +81,7 @@ func TestTsIndexMigration(t *testing.T) {
 	db := pg.Connect(opt)
 	defer db.Close()
 
-	w := CreateWorker(opt, 0, time.Local, make(chan bool))
+	w := CreateWorker(opt, 0, time.Local, true, true, make(chan bool))
 	if err := w.setup(db); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestRetention(t *testing.T) {
 	defer db.Close()
 
 	// database that was in use before retention was enabled
-	w := CreateWorker(opt, 0, time.Local, make(chan bool))
+	w := CreateWorker(opt, 0, time.Local, true, true, make(chan bool))
 	if err := w.setup(db); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestRetention(t *testing.T) {
 	insert(1, 3, now.Add(-13*day))
 	insert(1, 4, now.Add(-time.Hour))
 
-	w = CreateWorker(opt, 14, time.Local, make(chan bool))
+	w = CreateWorker(opt, 14, time.Local, true, true, make(chan bool))
 	if err := w.setup(db); err != nil {
 		t.Fatal(err)
 	}
@@ -162,18 +162,8 @@ func TestRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// archival still works with the extra column, done the way the worker does it on a reset
-	if _, err := db.Exec("INSERT INTO archived_entry_lines SELECT * FROM entry_lines WHERE inode = 2; DELETE FROM entry_lines WHERE inode = 2"); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := w.pipelines["probe"].Archive(tx, "probe", "h", 2); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
+	// archival still works with the extra column
+	if _, err := w.resetInode(db, "probe", "h", 2); err != nil {
 		t.Fatal(err)
 	}
 	if count(t, db, "archived_msg_recvs") != 2 || count(t, db, "archived_entry_lines") != 2 {
