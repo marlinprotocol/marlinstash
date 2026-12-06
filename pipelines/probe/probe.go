@@ -91,13 +91,15 @@ func (p *Pipeline) ProcessEntry(db *pg.DB, entry *types.EntryLine) error {
 	return nil
 }
 
-func (p *Pipeline) Archive(tx *pg.Tx, service string, host string, inode uint64) error {
-	_, err := tx.Query(&ArchivedMsgRecv{}, "INSERT INTO archived_msg_recvs SELECT * FROM msg_recvs WHERE host = ? AND inode = ?;", host, inode)
-	if err != nil {
-		return err
+func (p *Pipeline) Archive(tx *pg.Tx, service string, host string, inode uint64, keepCopy bool) error {
+	if keepCopy {
+		_, err := tx.Query(&ArchivedMsgRecv{}, "INSERT INTO archived_msg_recvs SELECT * FROM msg_recvs WHERE host = ? AND inode = ?;", host, inode)
+		if err != nil {
+			return err
+		}
 	}
 
-	_, err = tx.Query(&ArchivedMsgRecv{}, "DELETE FROM msg_recvs WHERE host = ? AND inode = ?;", host, inode)
+	_, err := tx.Query(&ArchivedMsgRecv{}, "DELETE FROM msg_recvs WHERE host = ? AND inode = ?;", host, inode)
 	return err
 }
 
