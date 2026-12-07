@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"marlinstash/pipelines"
+	"marlinstash/pipelines/crawler"
 	"marlinstash/pipelines/feeder"
 	"marlinstash/pipelines/probe"
+	"marlinstash/pipelines/spamcheck"
 	"marlinstash/types"
 	"sync"
 	"time"
@@ -227,6 +229,8 @@ func (w *Worker) setup(db *pg.DB) error {
 	// register pipelines
 	w.pipelines["probe"] = probe.NewPipeline(w.logLocation)
 	w.pipelines["feeder"] = feeder.NewPipeline(w.logLocation)
+	w.pipelines["crawler"] = crawler.NewPipeline(w.logLocation)
+	w.pipelines["spamcheck"] = spamcheck.NewPipeline(w.logLocation)
 
 	for _, pipeline := range w.pipelines {
 		err := pipeline.Setup(db)

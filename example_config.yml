@@ -33,3 +33,8 @@ services:
     logrootdir: "/path/to/probe/logs"
     # Regex for names of log files in logrootdir (and directories in it)
     fileregex: "nohup\\.out(\\.[0-9]+)?"
+  - service: "crawler"
+    # Directory in which the relay crawler writes its log file. Its "New cluster"
+    # and "New peer" lines are stored in clusters and relays.
+    logrootdir: "/path/to/crawler/logs"
+    fileregex: "nohup\\.out(\\.[0-9]+)?"

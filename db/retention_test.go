@@ -90,7 +90,7 @@ func TestTsIndexMigration(t *testing.T) {
 	}
 
 	// database as left by the version before the index was added
-	if _, err := db.Exec("DROP INDEX msg_recvs_ts_idx; DROP INDEX msg_sends_ts_idx; UPDATE migration_states SET version = 2"); err != nil {
+	if _, err := db.Exec("DROP INDEX msg_recvs_ts_idx; DROP INDEX msg_sends_ts_idx; UPDATE migration_states SET version = 2 WHERE component IN ('probe', 'feeder')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.setup(db); err != nil {

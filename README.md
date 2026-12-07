@@ -24,6 +24,23 @@ marlinstash reads `/etc/marlinstash/config.yml` by default, or the file given wi
 
 The `probe` service stores every `Msg log` line of `eth_probe` in the `msg_recvs` table, which is read by [receiverTicketingClient](https://github.com/marlinprotocol/receiverTicketingClient).
 
+The name of a service picks how its lines are parsed. Lines of a service with another name are only stored in `entry_lines` (if `store_entry_lines` is on).
+
+| Service | Log lines | Table |
+|---|---|---|
+| `probe` | `Msg log: <id>, cluster: <address>, relay: <ip:port>` | `msg_recvs` |
+| `feeder` | `Sending message <id> to <address>` | `msg_sends` |
+| `crawler` | `New cluster: <address>, <ip:port>` | `clusters` |
+| `crawler` | `New peer: <cluster address>, <ip:port>` | `relays` |
+| `spamcheck` | `Spam checked message: <id>` | `spamchecks` |
+
+The `crawler` service reads the log of the relay crawler. `relays` is read by [StakingUIBackend](https://github.com/marlinprotocol/StakingUIBackend), which counts the distinct `ip`s per `cluster` with a `ts` in a recent time range. Addresses are stored in lowercase. A crawler service in the config looks like
+```
+  - service: "crawler"
+    logrootdir: "/path/to/crawler/logs"
+    fileregex: "nohup\\.out(\\.[0-9]+)?"
+```
+
 ## Time in log lines
 The probe writes the time in its log lines without a timezone, in the local time of the machine it runs on. marlinstash reads that time in the timezone of the machine it runs on itself, so the two have to agree. This is the case when both run on the same machine with the same `TZ`.
 
@@ -34,12 +51,12 @@ Earlier versions always read the time as UTC. On a machine that is not on UTC th
 Running the probe machine on UTC is still the simplest setup: with local time, the hour that repeats when daylight saving time ends can't be told apart.
 
 ## Raw lines and archive copies
-marlinstash parses the log lines it reads and stores the ones it knows in `msg_recvs` (probe) and `msg_sends` (feeder). Two more kinds of rows are stored, both on by default as in earlier versions:
+marlinstash parses the log lines it reads and stores the ones it knows in the tables of the service (see [Configure](#configure)). Two more kinds of rows are stored, both on by default as in earlier versions:
 
 - `store_entry_lines` stores every log line as it is in `entry_lines`, including the lines that are not parsed.
-- `archive_on_reset` copies the rows of a log file to `archived_entry_lines`, `archived_msg_recvs` and `archived_msg_sends` when the file is read again from the start (marlinstash does this when a file is much smaller than the offset it has read up to, for example after it is truncated). With it set to `false` the rows are only deleted.
+- `archive_on_reset` copies the rows of a log file to `archived_entry_lines` and the `archived_*` table of each parsed table (`archived_msg_recvs`, `archived_msg_sends`, `archived_clusters`, `archived_relays`, `archived_spamchecks`) when the file is read again from the start (marlinstash does this when a file is much smaller than the offset it has read up to, for example after it is truncated). With it set to `false` the rows are only deleted.
 
-Nothing reads these tables, receiverTicketingClient reads only `msg_recvs`. `entry_lines` gets a row for every line read and grows faster than any other table, so to save disk set both to `false`:
+receiverTicketingClient reads only `msg_recvs`. StakingUIBackend reads `relays` and empties `archived_clusters` and `archived_relays` from time to time. `entry_lines` gets a row for every line read and grows faster than any other table, so to save disk set both to `false`:
 ```
 store_entry_lines: false
 archive_on_reset: false
@@ -55,7 +72,7 @@ retention_days: 14
 ```
 One minute after start and every hour after that, marlinstash deletes
 
-- rows of `msg_recvs`, `msg_sends` and their `archived_*` tables with a log time (`ts`) older than `retention_days` days.
+- rows of `msg_recvs`, `msg_sends`, `clusters`, `relays`, `spamchecks` and their `archived_*` tables with a log time (`ts`) older than `retention_days` days.
 - rows of `entry_lines` and `archived_entry_lines` that were stored more than `retention_days` days ago. These tables have no time column, so a `stored_at` column is added to them when retention is first enabled. Rows that are already there are counted from that moment, so they are deleted `retention_days` days after retention is enabled, not immediately.
 
 Things to know before enabling it:
@@ -65,7 +82,7 @@ Things to know before enabling it:
 - Postgres does not return the space of deleted rows to the disk. It is reused for new rows, so the database stops growing. Run `VACUUM FULL` on the tables to shrink them.
 - Setting `retention_days` back to 0 stops the deletes. The `stored_at` column stays.
 
-Independent of retention, `msg_recvs` and `msg_sends` get an index on `ts` when this version first starts. On a large table this takes a while, and nothing is stored till it is done.
+Independent of retention, `msg_recvs`, `msg_sends`, `clusters`, `relays` and `spamchecks` get an index on `ts` when this version first starts. On a large table this takes a while, and nothing is stored till it is done.
 
 ## Run
 Run using
@@ -81,6 +98,6 @@ marlinstash -v
 
 ## Tests
 ```
-go test ./service/ ./db/
+go test ./service/ ./db/ ./cmd/ ./pipelines/...
 ```
 The tests in `db` need a Postgres database and are skipped unless `MARLINSTASH_TEST_DATABASE_URL` is set, for example `postgres://user:password@127.0.0.1:5432/dbname?sslmode=disable`. They work in a schema of their own and drop it at the end.
